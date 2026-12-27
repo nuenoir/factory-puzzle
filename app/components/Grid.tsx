@@ -21,7 +21,8 @@ import {
   deriveTransits,
   ease,
   jobProgress,
-  lerpPoint,
+  lerpPath,
+  pathLength,
   pulseGeometry,
   type Anchor,
   type Delivery,
@@ -222,19 +223,16 @@ function TravellingItem({ transit, w, progress }: { transit: Transit; w: number;
 
   // A brand-new item grows into place; a consumed one shrinks away. Anything
   // that merely moved slides between the two anchors.
-  const anchor = transit.to ?? transit.from
-  if (anchor === undefined || anchor === null) return null
-  const start = transit.from === null ? anchor : transit.from
-  const end = transit.to === null ? anchor : transit.to
-
-  const a = anchorPoint(start, w)
-  const b = anchorPoint(end, w)
-  const { x, y } = lerpPoint(a, b, t)
+  // Every slot it passed through, so a long hand-over follows the belts, and an
+  // item eaten on arrival shrinks into the machine rather than on the belt.
+  const stops = [transit.from, ...transit.via, transit.to].filter((s): s is Anchor => s !== null)
+  const points = stops.map((stop) => anchorPoint(stop, w))
+  const { x, y } = lerpPath(points, t)
 
   // Roll while travelling, like an atom being carried along. Proportional to
   // the distance covered, so a short hop turns less than a long one and a
   // stationary item does not spin on the spot.
-  const travelled = Math.hypot(b.x - a.x, b.y - a.y)
+  const travelled = pathLength(points)
   const spin = travelled > 1 ? ease(t) * (travelled / w) * 180 : 0
 
   const scale = transit.from === null ? t : transit.to === null ? 1 - t : 1

@@ -9,13 +9,25 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { createWorld, seedItems, snapshot, step, type Level, type Placement, type Snapshot } from '@factory/sim'
+import { DEFAULT_SEARCH_LIMITS, solve } from '@factory/gen'
+import {
+  createWorld,
+  neighbourOf,
+  seedItems,
+  snapshot,
+  step,
+  type Level,
+  type Placement,
+  type Snapshot,
+} from '@factory/sim'
 
+import { puzzleFor } from './daily'
 import {
   deliveriesBetween,
   deriveTransits,
   ease,
   jobProgress,
+  lerpPath,
   lerpPoint,
   occupancyOf,
   pulseGeometry,
@@ -174,6 +186,127 @@ describe('a saturated line feeding a sink', () => {
   })
 })
 
+describe('an item handled by several phases in one tick', () => {
+  const press = (x: number): Placement => ({ type: 'press', pos: [x, 3], rotation: 0 })
+  const discs = (overrides: Partial<Level> = {}) =>
+    baseLevel({
+      sources: [{ pos: [0, 3], rotation: 0, emits: 'circle' }],
+      recipes: { press: { circle: 'disc' } },
+      ...overrides,
+    })
+
+  it('carries a product from a press, along two belts and through a splitter', () => {
+    // §6: pushed in phase 2, advanced in 3, pulled in 4, transferred in 6 —
+    // four handovers on one tick. Stopping the search at two drew this as one
+    // disc shrinking away at the press and another popping up at the splitter.
+    const world = build(discs(), [...belts(1, 3, 1), press(2), ...belts(3, 3, 2), { type: 'splitter', pos: [5, 3], rotation: 0 }])
+    for (let i = 0; i < 20; i += 1) {
+      const before = snapshot(world)
+      step(world)
+      const after = snapshot(world)
+      const pressBefore = before.buildings.find((b) => b.type === 'press')
+      const splitterBefore = before.buildings.find((b) => b.type === 'splitter')
+      const splitterAfter = after.buildings.find((b) => b.type === 'splitter')
+      if (pressBefore?.output !== 'disc' || splitterBefore?.output != null || splitterAfter?.output !== 'disc') continue
+
+      const disc = deriveTransits(before, after).find((t) => t.from !== null && t.from.x === 2 && t.from.dir === 'E')
+      expect(disc?.to).toMatchObject({ x: 5, y: 3 })
+      // And it goes by way of the belts rather than cutting across the board.
+      expect(disc?.via.map(slotKey)).toEqual(['3,3', '4,3', '5,3:W'])
+      return
+    }
+    throw new Error('the press never handed over to the splitter')
+  })
+
+  it('shows an idle press eating what it pulls, not a belt standing still', () => {
+    // Pulled in phase 4, eaten in phase 6. The buffer is empty before and after
+    // and the belt is full before and after, so nothing *looks* different.
+    const world = build(discs(), [...belts(1, 3, 1), press(2)])
+    let before = snapshot(world)
+    while (before.buildings.find((b) => b.type === 'press')?.job === null) {
+      expect(before.tick).toBeLessThan(20)
+      const next = (step(world), snapshot(world))
+      if (next.buildings.find((b) => b.type === 'press')?.job !== null) {
+        const eaten = deriveTransits(before, next).filter((t) => t.to === null)
+        expect(eaten).toHaveLength(1)
+        expect(eaten[0].from).toEqual({ x: 1, y: 3 })
+        expect(eaten[0].via.map(slotKey)).toEqual(['2,3:W'])
+        return
+      }
+      before = next
+    }
+  })
+})
+
+describe('on real puzzles', () => {
+  /**
+   * The engine is the authority on how many items come and go, and where. So:
+   * an item may only appear where a source or a recipe machine makes one, and
+   * may only vanish into a sink or a job. Anything else is the renderer
+   * destroying an item in one place and inventing it in another, which §8 says
+   * never happens.
+   */
+  it('never invents an item, and never loses one', () => {
+    let watched = 0
+    const levelsWatched = new Set<string>()
+
+    for (const day of [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 200]) {
+      const level = puzzleFor(day)
+      const best = solve(level, day, { ...DEFAULT_SEARCH_LIMITS, timeoutMs: 30_000 }).cheapest
+      if (best === null) continue
+      const made = createWorld(level, best.solution)
+      if (!made.ok) throw new Error('the solution does not build')
+      const world = made.world
+      levelsWatched.add(level.id)
+
+      let before = snapshot(world)
+      while ((world.delivered.get(level.target.type) ?? 0) < level.target.count) {
+        expect(world.tickCount).toBeLessThan(level.max_ticks)
+        step(world)
+        const after = snapshot(world)
+        const transits = deriveTransits(before, after)
+        const where = `${level.id} tick ${after.tick}`
+        watched += 1
+
+        // Every item in both snapshots is accounted for exactly once.
+        const froms = transits.flatMap((t) => (t.from ? [`${slotKey(t.from)}=${t.type}`] : []))
+        const tos = transits.flatMap((t) => (t.to ? [`${slotKey(t.to)}=${t.type}`] : []))
+        expect(froms.sort(), where).toEqual([...occupancyOf(before)].map(([k, v]) => `${k}=${v}`).sort())
+        expect(tos.sort(), where).toEqual([...occupancyOf(after)].map(([k, v]) => `${k}=${v}`).sort())
+        expect(new Set(transits.map((t) => t.key)).size, where).toBe(transits.length)
+
+        const births = new Set<string>()
+        for (const b of after.buildings) {
+          if (b.type === 'press' || b.type === 'assembler') births.add(slotKey({ x: b.x, y: b.y, dir: b.outPorts[0] }))
+          if (b.type === 'source') {
+            const n = neighbourOf(b.x, b.y, b.outPorts[0])
+            births.add(`${n.x},${n.y}`)
+          }
+        }
+        for (const t of transits) {
+          if (t.from !== null || t.to === null) continue
+          const cell = `${t.to.x},${t.to.y}`
+          expect(births.has(slotKey(t.to)) || births.has(cell), `${where}: ${t.type} from nowhere at ${slotKey(t.to)}`).toBe(true)
+        }
+
+        const typeAt = new Map(before.buildings.map((b) => [`${b.x},${b.y}`, b.type]))
+        for (const t of transits) {
+          if (t.to !== null || t.from === null) continue
+          const end = t.via.at(-1) ?? t.from
+          const eater = typeAt.get(`${end.x},${end.y}`)
+          expect(['sink', 'press', 'assembler'], `${where}: ${t.type} lost at ${slotKey(end)}`).toContain(eater)
+          expect(before.buildings.find((b) => b.x === end.x && b.y === end.y)?.inPorts).toContain(end.dir)
+        }
+
+        before = after
+      }
+    }
+
+    expect(levelsWatched.size).toBeGreaterThan(8)
+    expect(watched).toBeGreaterThan(150)
+  }, 120_000)
+})
+
 describe('deliveriesBetween', () => {
   const lineToSink = () => {
     const level = baseLevel({
@@ -240,6 +373,19 @@ describe('the tween itself', () => {
     const b = { x: 110, y: 220 }
     expect(lerpPoint(a, b, 0)).toEqual(a)
     expect(lerpPoint(a, b, 1)).toEqual(b)
+  })
+
+  it('follows the belts round a corner instead of cutting across', () => {
+    const corner = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }]
+    expect(lerpPath(corner, 0)).toEqual({ x: 0, y: 0 })
+    expect(lerpPath(corner, 1)).toEqual({ x: 100, y: 100 })
+    for (const t of [0.1, 0.25, 0.4, 0.6, 0.9]) {
+      const { x, y } = lerpPath(corner, t)
+      expect(x === 100 || y === 0, `off the path at ${t}`).toBe(true)
+    }
+    // Two points is the ordinary single-cell move and must not change.
+    expect(lerpPath([corner[0], corner[2]], 0.3)).toEqual(lerpPoint(corner[0], corner[2], 0.3))
+    expect(lerpPath([corner[1]], 0.3)).toEqual(corner[1])
   })
 
   it('eases out, so it covers more ground early than late', () => {

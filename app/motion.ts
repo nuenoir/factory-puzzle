@@ -13,9 +13,9 @@
  * the nearest one of its type reports the whole line as stationary. And a
  * *jammed* belt looks identical to a moving one under that rule, which would
  * animate flow through a deadlock — actively lying about the thing §8 says
- * must stay visible. So movement is derived from the topology instead, the
- * same way belt resolution does it: an item advances only if the slot ahead
- * genuinely freed up.
+ * must stay visible. So movement is derived from the topology instead, in the
+ * order the phases of §6 allow it: an item advances only if the slot ahead
+ * genuinely freed up in time.
  */
 
 import {
@@ -44,6 +44,11 @@ export interface Transit {
   readonly type: ItemType
   /** Null when the item is new — emitted, or produced by a machine. */
   readonly from: Anchor | null
+  /**
+   * Slots passed through between the two ends, in order. For an item that was
+   * pulled in and eaten on the same tick, the last one is the machine's mouth.
+   */
+  readonly via: readonly Anchor[]
   /** Null when the item left — delivered, or consumed by a machine. */
   readonly to: Anchor | null
 }
@@ -75,188 +80,179 @@ export function occupancyOf(snapshot: Snapshot): Map<string, ItemType> {
 }
 
 /**
- * How many slots an item can cross in one tick.
+ * The phases of §6 in which an item can change slot, by their number there.
  *
- * Two, because §6's phases run in order and an item can be handled twice: a
- * machine pushes it onto a belt in phase 2 and belt resolution advances it
- * again in phase 3; or a belt advances it in phase 3 and a machine pulls it
- * off in phase 4. A line feeding a sink does exactly the latter every tick, so
- * one-hop matching leaves the whole line looking frozen.
+ * One tick can handle the same item several times over: a machine pushes it
+ * onto a belt (2), the belt advances it one cell (3), the next machine pulls it
+ * in (4), and a splitter passes it to its output or a press eats it (6). So
+ * there is no fixed number of cells an item may cross. What limits it is that
+ * phases only run forwards, and that is what this module follows.
  */
-const MAX_HOPS = 2
+const SINK = 1
+const PUSH = 2
+const BELT = 3
+const PULL = 4
+const TRANSFER = 6
 
-/**
- * Slots a building can hand an item to within one tick, nearest first.
- *
- * Honours §4's mutual-facing rule at every step. A splitter has two outputs
- * and chooses at run time, so both are offered and the caller takes whichever
- * actually received something.
- */
-function downstreamSlots(snapshot: Snapshot, b: BuildingSnapshot): Array<{ slot: string; hops: number }> {
-  const byCell = new Map(snapshot.buildings.map((n) => [`${n.x},${n.y}`, n]))
-  const out: Array<{ slot: string; hops: number }> = []
-  const seen = new Set<string>()
-
-  let frontier: BuildingSnapshot[] = [b]
-  for (let hop = 1; hop <= MAX_HOPS && frontier.length > 0; hop += 1) {
-    const next: BuildingSnapshot[] = []
-    for (const node of frontier) {
-      for (const dir of node.outPorts) {
-        const n = neighbourOf(node.x, node.y, dir)
-        const target = byCell.get(`${n.x},${n.y}`)
-        if (!target || !target.inPorts.includes(opposite(dir))) continue
-        const key =
-          target.type === 'conveyor'
-            ? slotKey({ x: n.x, y: n.y })
-            : slotKey({ x: n.x, y: n.y, dir: opposite(dir) })
-        if (seen.has(key)) continue
-        seen.add(key)
-        out.push({ slot: key, hops: hop })
-        next.push(target)
-      }
-    }
-    frontier = next
-  }
-  return out
+/** What became of one item over the tick. */
+interface Fate {
+  /** Slots passed through on the way, ending at a machine's mouth if eaten. */
+  readonly via: readonly string[]
+  /** Where it is now, or null if it was delivered or eaten. */
+  readonly to: string | null
+  /** The phase it left its first slot in; Infinity if it never did. */
+  readonly left: number
 }
 
-/**
- * For every building, the slot an item would leave from and the slots it could
- * arrive in. A conveyor hands off its cargo; a machine hands off its output
- * buffer.
- */
-function handoffs(snapshot: Snapshot): Array<{ from: string; to: Array<{ slot: string; hops: number }> }> {
-  return snapshot.buildings
-    .filter((b) => b.type === 'conveyor' || b.outPorts.length > 0)
-    .map((b) => ({
-      from: b.type === 'conveyor' ? slotKey({ x: b.x, y: b.y }) : slotKey({ x: b.x, y: b.y, dir: b.outPorts[0] }),
-      to: downstreamSlots(snapshot, b),
-    }))
+/** Whether a machine took a fresh set of inputs into a job this tick. */
+function startedJob(before: BuildingSnapshot, now: BuildingSnapshot | undefined): boolean {
+  if (now === undefined || now.job === null) return false
+  // A new job, or a timer that jumped back up under a finished one.
+  return before.job === null || now.job.timer > before.job.timer
 }
 
-/**
- * Slots whose contents left the board this tick, freeing them for something
- * behind to move up.
- *
- * Without this a saturated belt — the ordinary steady state, every cell full —
- * reads as frozen, because nothing ahead ever looks like it emptied. Two
- * things consume without handing on: a sink swallows whatever is in its buffer
- * at phase 1, every tick, unconditionally; and a machine starting a job eats
- * its inputs.
- */
-function consumedSlots(previous: Snapshot, current: Snapshot): Set<string> {
-  const freed = new Set<string>()
-  const nowById = new Map(current.buildings.map((b) => [`${b.x},${b.y}`, b]))
-
-  for (const b of previous.buildings) {
-    if (b.type === 'sink') {
-      for (const dir of DIRECTIONS) {
-        const held = b.inputs[dir]
-        if (held !== undefined && held !== null) freed.add(slotKey({ x: b.x, y: b.y, dir }))
-      }
-      continue
-    }
-
-    // A job that appeared, or one whose timer jumped back up, means fresh
-    // inputs were taken out of the buffers on this tick.
-    const now = nowById.get(`${b.x},${b.y}`)
-    if (!now) continue
-    const started = now.job !== null && (b.job === null || now.job.timer > b.job.timer)
-    if (!started) continue
-    for (const dir of DIRECTIONS) {
-      const held = b.inputs[dir]
-      if (held !== undefined && held !== null) freed.add(slotKey({ x: b.x, y: b.y, dir }))
-    }
-  }
-
-  return freed
-}
+const outputSlot = (b: BuildingSnapshot): string => slotKey({ x: b.x, y: b.y, dir: b.outPorts[0] })
 
 /**
  * Pair up the items in two snapshots.
  *
- * An item advances only when the slot ahead actually took it: it held nothing
- * before, or whatever it held moved on in turn. Resolving that to a fixpoint
- * is what keeps a train sliding together and a jam standing still.
+ * Each item is walked forward through the slots the phases could have carried
+ * it into, and ends at the furthest one that now holds its type and that no
+ * item ahead of it has taken. Whatever is ahead is settled first, so an item
+ * can only enter a slot whose occupant really left it in time. That is what
+ * keeps a train sliding together and a jam standing still.
  */
 export function deriveTransits(previous: Snapshot | null, current: Snapshot): Transit[] {
   const after = occupancyOf(current)
   if (previous === null) {
-    return [...after].map(([key, type]) => ({ key, type, from: null, to: parseSlot(key) }))
+    return [...after].map(([key, type]) => ({ key, type, from: null, via: [], to: parseSlot(key) }))
   }
 
   const before = occupancyOf(previous)
-  const links = handoffs(previous)
-  const vacated = consumedSlots(previous, current)
+  const cells = new Map(previous.buildings.map((b) => [`${b.x},${b.y}`, b]))
+  const nowByCell = new Map(current.buildings.map((b) => [`${b.x},${b.y}`, b]))
+  const started = new Set(
+    previous.buildings
+      .filter((b) => startedJob(b, nowByCell.get(`${b.x},${b.y}`)))
+      .map((b) => `${b.x},${b.y}`),
+  )
 
-  // Which slots emptied because their item moved on. Iterated to a fixpoint so
-  // a whole line of items advancing together is recognised as one movement.
-  const moves = new Map<string, string>()
+  const fates = new Map<string, Fate>()
   const claimed = new Set<string>()
+  const settling = new Set<string>()
 
-  const sweep = (limit: number): boolean => {
-    let progressed = false
-    for (const link of links) {
-      if (moves.has(link.from)) continue
-      const carried = before.get(link.from)
-      if (carried === undefined) continue
+  /** The buildings this one can hand to, honouring §4's mutual-facing rule. */
+  const ahead = (b: BuildingSnapshot): Array<{ building: BuildingSnapshot; slot: string }> =>
+    b.outPorts.flatMap((dir) => {
+      const n = neighbourOf(b.x, b.y, dir)
+      const building = cells.get(`${n.x},${n.y}`)
+      if (!building || !building.inPorts.includes(opposite(dir))) return []
+      const slot =
+        building.type === 'conveyor'
+          ? slotKey({ x: n.x, y: n.y })
+          : slotKey({ x: n.x, y: n.y, dir: opposite(dir) })
+      return [{ building, slot }]
+    })
 
-      for (const { slot: target, hops } of link.to) {
-        if (hops > limit) continue
-        // The slot ahead must hold this item now, must not already be spoken
-        // for, and must have been free — empty already, emptied by its own
-        // occupant moving on, or emptied because that occupant left the board.
-        if (claimed.has(target)) continue
-        if (after.get(target) !== carried) continue
-        const wasHeld = before.get(target)
-        if (wasHeld !== undefined && !moves.has(target) && !vacated.has(target)) continue
-        moves.set(link.from, target)
-        claimed.add(target)
-        progressed = true
-        break
-      }
+  /** Whether an item could enter `slot` during `phase`. */
+  const open = (slot: string, phase: number): boolean => {
+    if (before.has(slot)) {
+      // Met again while still being settled: a belt loop with no gap in it,
+      // which §7 says does not move.
+      if (settling.has(slot)) return false
+      if (settle(slot).left > phase) return false
     }
-    return progressed
+    // Something ahead of this item came to rest here. Belts do not overtake.
+    return !claimed.has(slot)
   }
 
-  // Single steps always get first refusal, re-checked every time a slot frees.
-  // Reaching two cells ahead is only allowed once no neighbour can take the
-  // step — otherwise an item whose neighbour is momentarily blocked leaps past
-  // it and strands the one that really moved there. A train shifting one cell
-  // is the common case; a two-cell hop is the exception §6 permits when a
-  // machine hands over and belt resolution advances the item again.
-  for (let working = true; working; ) {
-    working = sweep(1) || sweep(MAX_HOPS)
+  const settle = (origin: string): Fate => {
+    const known = fates.get(origin)
+    if (known !== undefined) return known
+    settling.add(origin)
+
+    const type = before.get(origin) as ItemType
+    const start = cells.get(origin.split(':')[0]) as BuildingSnapshot
+    let best: Fate | null = null
+
+    const reach = (path: readonly string[], left: number, eaten: boolean): void => {
+      const to = path[path.length - 1]
+      if (!eaten && after.get(to) !== type) return
+      if (best !== null && best.via.length + (best.to === null ? 0 : 1) >= path.length) return
+      best = eaten ? { via: path, to: null, left } : { via: path.slice(0, -1), to, left }
+    }
+
+    /** Settle into a machine's or sink's buffer, and go through it if it can. */
+    const enter = (b: BuildingSnapshot, path: readonly string[], left: number): void => {
+      if (started.has(`${b.x},${b.y}`)) return reach(path, left, true)
+      reach(path, left, false)
+      if (b.type === 'splitter' || b.type === 'merger') transfer(b, path, left)
+    }
+
+    const transfer = (b: BuildingSnapshot, path: readonly string[], left: number): void => {
+      const slot = outputSlot(b)
+      if (open(slot, TRANSFER)) reach([...path, slot], Math.min(left, TRANSFER), false)
+    }
+
+    /** Off the end of a belt cell: one belt step at most, then a pull. */
+    const ride = (b: BuildingSnapshot, path: readonly string[], left: number, stepped: boolean): void => {
+      for (const next of ahead(b)) {
+        const phase = next.building.type === 'conveyor' ? BELT : PULL
+        if (phase === BELT && stepped) continue
+        if (!open(next.slot, phase)) continue
+        const on = [...path, next.slot]
+        if (phase === PULL) {
+          enter(next.building, on, Math.min(left, PULL))
+        } else {
+          reach(on, Math.min(left, BELT), false)
+          ride(next.building, on, Math.min(left, BELT), true)
+        }
+      }
+    }
+
+    if (start.type === 'conveyor') {
+      ride(start, [], Infinity, false)
+    } else if (start.type === 'sink') {
+      best = { via: [], to: null, left: SINK }
+    } else if (start.outPorts.length > 0 && origin === outputSlot(start)) {
+      for (const next of ahead(start)) {
+        if (!open(next.slot, PUSH)) continue
+        if (next.building.type === 'conveyor') {
+          reach([next.slot], PUSH, false)
+          ride(next.building, [next.slot], PUSH, false)
+        } else {
+          enter(next.building, [next.slot], PUSH)
+        }
+      }
+    } else if (start.type === 'splitter' || start.type === 'merger') {
+      transfer(start, [], Infinity)
+    } else if (started.has(`${start.x},${start.y}`)) {
+      best = { via: [], to: null, left: TRANSFER }
+    }
+
+    // Nowhere it could have gone, so it is still where it was.
+    const fate: Fate = best ?? { via: [], to: origin, left: Infinity }
+    if (fate.to !== null) claimed.add(fate.to)
+    fates.set(origin, fate)
+    settling.delete(origin)
+    return fate
   }
 
   const transits: Transit[] = []
-  const consumedTargets = new Set<string>()
-
-  for (const [from, to] of moves) {
-    const type = before.get(from)
-    if (type === undefined) continue
-    consumedTargets.add(to)
-    transits.push({ key: to, type, from: parseSlot(from), to: parseSlot(to) })
+  for (const [origin, type] of before) {
+    const { via, to } = settle(origin)
+    transits.push({
+      key: to ?? `gone:${origin}`,
+      type,
+      from: parseSlot(origin),
+      via: via.map(parseSlot),
+      to: to === null ? null : parseSlot(to),
+    })
   }
 
-  // Anything still in place that did not move is holding station. A slot that
-  // was emptied and refilled on the same tick is not holding — those are two
-  // different items and both deserve their own beat.
+  // Whatever nobody moved into is new: emitted by a source, or made by a machine.
   for (const [key, type] of after) {
-    if (consumedTargets.has(key)) continue
-    if (before.get(key) === type && !moves.has(key) && !vacated.has(key)) {
-      transits.push({ key, type, from: parseSlot(key), to: parseSlot(key) })
-    } else {
-      transits.push({ key, type, from: null, to: parseSlot(key) })
-    }
-  }
-
-  // And anything gone from the board was delivered or eaten by a machine —
-  // including a slot that something else has already moved into.
-  for (const [key, type] of before) {
-    if (moves.has(key)) continue
-    if (after.has(key) && !consumedTargets.has(key) && !vacated.has(key)) continue
-    transits.push({ key: `gone:${key}`, type, from: parseSlot(key), to: null })
+    if (!claimed.has(key)) transits.push({ key, type, from: null, via: [], to: parseSlot(key) })
   }
 
   return transits
@@ -276,6 +272,37 @@ export function lerpPoint(
 ): { x: number; y: number } {
   const e = ease(t)
   return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e }
+}
+
+/**
+ * Along a run of points at an even speed, eased over the whole run. An item
+ * that crosses several cells in a tick follows its belts round their corners.
+ */
+export function lerpPath(
+  points: ReadonlyArray<{ x: number; y: number }>,
+  t: number,
+): { x: number; y: number } {
+  if (points.length === 2) return lerpPoint(points[0], points[1], t)
+  let remaining = ease(t) * pathLength(points)
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]
+    const b = points[i]
+    const span = Math.hypot(b.x - a.x, b.y - a.y)
+    if (remaining < span) {
+      const u = remaining / span
+      return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }
+    }
+    remaining -= span
+  }
+  return points[points.length - 1]
+}
+
+export function pathLength(points: ReadonlyArray<{ x: number; y: number }>): number {
+  let total = 0
+  for (let i = 1; i < points.length; i += 1) {
+    total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+  }
+  return total
 }
 
 /**
