@@ -105,14 +105,21 @@ nothing here can build or run an Android app.
       rather than merely accurate. It is deliberately *not* set yet: an untested
       config that breaks the runtime is worse than one that over-declares. Add it,
       build, and confirm the app still starts and plays offline.
-- [ ] **`localStorage` on Android.** History persistence is verified in a desktop
-      browser. React Native WebView storage is usually fine, but the streak is the
-      one thing a player would be upset to lose. Solve a puzzle, force-quit, reopen.
+- [ ] **Storage on Android — known broken, needs a decision before the build.**
+      This app is not a WebView, and neither React Native nor Expo provides a
+      `localStorage`; searching both installed packages finds none. So on a phone
+      the history never saves: every streak is lost on closing the app, and the
+      tutorial opens every time. Fixing it needs a storage dependency, such as
+      `expo-sqlite`'s `localStorage` or AsyncStorage, which has to be agreed first.
+      Afterwards: solve a puzzle, force-quit, reopen.
 - [ ] **Portrait lock and safe areas** on a real phone. The board sizes itself
       from the viewport (`cellSizeFor`), which was checked down to 280px wide, but
       a notch is not a narrow viewport.
-- [ ] **The share card in a real share sheet.** `navigator.clipboard` needs a
-      secure context and a user gesture; the failure path shows the text for
+- [ ] **The share card on Android.** There is no `navigator.clipboard` in React
+      Native, so Share always falls back to the card's own text, which is now
+      selectable by hand. React Native's built-in `Share` would open the real share
+      sheet without a dependency, and is worth adding once a device can check it.
+      On the web, `navigator.clipboard` needs a secure context and a user gesture; the failure path shows the text for
       manual copying and is verified, the success path has only been verified with
       the write stubbed, because a synthetic click cannot grant the permission.
 - [ ] **`userInterfaceStyle: 'dark'`** — now set, since the board has one fixed
