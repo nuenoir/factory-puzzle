@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   STORAGE_KEY,
+  bank,
   bestStreak,
   currentStreak,
   emptyHistory,
@@ -62,6 +63,24 @@ describe('recording a solve', () => {
     let history = record(emptyHistory, result(3, 24))
     history = record(history, result(3, 31))
     expect(resultFor(history, 3)?.cost).toBe(24)
+  })
+
+  it('breaks a tie on cost by ticks, as §11 ranks them', () => {
+    const slow = { ...result(3, 24), ticks: 40 }
+    const fast = { ...result(3, 24), ticks: 29 }
+    expect(resultFor(record(record(emptyHistory, slow), fast), 3)?.ticks).toBe(29)
+    expect(resultFor(record(record(emptyHistory, fast), slow), 3)?.ticks).toBe(29)
+    // Cheaper still beats faster.
+    const cheap = { ...result(3, 23), ticks: 90 }
+    expect(resultFor(record(record(emptyHistory, fast), cheap), 3)?.cost).toBe(23)
+  })
+
+  it('does not compare costs between two different levels', () => {
+    // Rebuild the pool and day 3 is another puzzle. A cheap score on the old one
+    // must not stop the new one being recorded.
+    const old = { ...result(3, 14, 14), levelId: 'gen-old' }
+    const now = { ...result(3, 25, 23), levelId: 'gen-new' }
+    expect(resultFor(record(record(emptyHistory, old), now), 3)?.levelId).toBe('gen-new')
   })
 
   it('never mutates the history it was given', () => {
@@ -200,6 +219,21 @@ describe('storage', () => {
     expect(saveHistory(history, store)).toBe(true)
     expect(loadHistory(store)).toEqual(history)
     expect(Object.keys(store.data)).toEqual([STORAGE_KEY])
+  })
+
+  it('keeps a day another tab banked while this one was open', () => {
+    const store = fakeStore()
+    saveHistory(withDays(1, 2), store)
+    const staleTab = loadHistory(store)
+    bank(loadHistory(store), result(4), store) // a new tab, the next day
+    const after = bank(staleTab, result(3), store) // then the old board is finished
+    expect(currentStreak(after, 4)).toBe(4)
+    expect(loadHistory(store)).toEqual(after)
+  })
+
+  it('keeps this session when storage never worked', () => {
+    const first = bank(emptyHistory, result(1), null)
+    expect(currentStreak(bank(first, result(2), null), 2)).toBe(2)
   })
 
   it('reports no history when there is no storage at all', () => {

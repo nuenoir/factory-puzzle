@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { PLAY_URL, copyShare, scoreLine, shareText, type Clipboard } from './share'
+import { PLAY_URL, copyShare, scoreLine, shareLabel, shareText, type Clipboard } from './share'
 import type { Result } from './history'
 
 const result = (over: number, ticks = 29): Result => ({
@@ -65,6 +65,18 @@ describe('shareText', () => {
 
   it('stays small enough to paste anywhere', () => {
     expect(shareText(result(12), 99).length).toBeLessThan(200)
+  })
+})
+
+describe('shareLabel', () => {
+  it('says what happened to this card', () => {
+    expect(shareLabel('card', null)).toBe('Share')
+    expect(shareLabel('card', { text: 'card', ok: true })).toBe('Copied')
+    expect(shareLabel('card', { text: 'card', ok: false })).toBe('Select and copy above')
+  })
+
+  it('offers to share again once the card has changed', () => {
+    expect(shareLabel('better card', { text: 'card', ok: true })).toBe('Share')
   })
 })
 

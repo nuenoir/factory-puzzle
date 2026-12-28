@@ -54,15 +54,25 @@ export function solved(history: History, day: number): boolean {
 }
 
 /**
- * Add a result, keeping the cheapest if the day is replayed.
+ * Add a result, keeping the better one if the day is replayed.
+ *
+ * Better is §11's ranking: cost first, ticks as the tiebreak. Both numbers are
+ * on the share card, so a faster run at the same cost is a better card.
  *
  * Replaying is possible — nothing stops a reload — and a player who comes back
  * and does better should keep the better score. There is no leaderboard for
  * that to be unfair to.
+ *
+ * Costs on two different levels do not compare. If the pool was rebuilt since
+ * the day was solved, the newer result wins, or today's card would go on
+ * describing a puzzle that is no longer there.
  */
 export function record(history: History, result: Result): History {
   const existing = resultFor(history, result.day)
-  if (existing !== undefined && existing.cost <= result.cost) return history
+  if (existing !== undefined && existing.levelId === result.levelId) {
+    if (existing.cost < result.cost) return history
+    if (existing.cost === result.cost && existing.ticks <= result.ticks) return history
+  }
   return {
     version: 1,
     results: { ...history.results, [String(result.day)]: result },
@@ -224,6 +234,20 @@ export function saveHistory(history: History, store: Store | null = defaultStore
   } catch {
     return false
   }
+}
+
+/**
+ * Record a win and save it, keeping whatever another tab saved meanwhile.
+ *
+ * The history in memory was read when the page opened. Leave a tab open
+ * overnight, solve the next day in a new one, then finish the old board: writing
+ * the old tab's copy back would erase the day in between and break the streak.
+ */
+export function bank(history: History, result: Result, store: Store | null = defaultStore()): History {
+  const merged = Object.values(loadHistory(store).results).reduce(record, history)
+  const next = record(merged, result)
+  if (next !== history) saveHistory(next, store)
+  return next
 }
 
 function defaultStore(): Store | null {

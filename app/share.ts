@@ -74,6 +74,23 @@ export async function copyShare(text: string, clipboard: Clipboard | null = defa
   }
 }
 
+/** The last attempt to copy, and the card it was an attempt to copy. */
+export interface CopyAttempt {
+  readonly text: string
+  readonly ok: boolean
+}
+
+/**
+ * What the share button says.
+ *
+ * Tied to the card itself, so beating your own score puts "Share" back. A button
+ * still reading "Copied" over a new card leaves the old one on the clipboard.
+ */
+export function shareLabel(card: string, last: CopyAttempt | null): string {
+  if (last === null || last.text !== card) return 'Share'
+  return last.ok ? 'Copied' : 'Select and copy above'
+}
+
 function defaultClipboard(): Clipboard | null {
   try {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return null

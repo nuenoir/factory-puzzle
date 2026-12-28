@@ -33,8 +33,8 @@ import { Grid, type PointerPhase } from './components/Grid'
 import { Palette, type Tool } from './components/Palette'
 import { editReducer, toolFor } from './editor'
 import { today } from './daily'
-import { loadHistory, record, resultFor, saveHistory, stats } from './history'
-import { copyShare, shareText } from './share'
+import { bank as bankResult, loadHistory, resultFor, stats } from './history'
+import { copyShare, shareLabel, shareText, type CopyAttempt } from './share'
 import { statusAfterStep, type StepOutcome } from './run'
 import { nextHint } from './coach'
 import { onCell, type Drag } from './gesture'
@@ -107,10 +107,10 @@ export default function App() {
   /** The cell under the finger, so the board can respond to being touched. */
   const [activeCell, setActiveCell] = useState<PosTuple | null>(null)
 
-  // Read once. Nothing else writes this key, so re-reading would only ever
-  // return what we last put there.
+  // Read once for display. Another tab can write this key too, so banking a win
+  // reads it again rather than trusting this copy.
   const [history, setHistory] = useState(loadHistory)
-  const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle')
+  const [copied, setCopied] = useState<CopyAttempt | null>(null)
   const [hintsHidden, setHintsHidden] = useState(false)
 
   /**
@@ -145,8 +145,8 @@ export default function App() {
    * callback was created, which is zero.
    */
   const bank = useCallback((ticks: number) => {
-    setHistory((previousHistory) => {
-      const next = record(previousHistory, {
+    setHistory((previousHistory) =>
+      bankResult(previousHistory, {
         day: daily.day,
         levelId: daily.level.id,
         par: daily.level.par,
@@ -155,10 +155,8 @@ export default function App() {
         // Collected tick by tick as the run happened, so the trace on the share
         // card is of the run that was scored rather than a re-derivation of it.
         deliveredAt: [...deliveredAt.current],
-      })
-      if (next !== previousHistory) saveHistory(next)
-      return next
-    })
+      }),
+    )
   }, [])
 
   /** Rebuild from the current placements. Any edit lands here, so any edit
@@ -279,6 +277,7 @@ export default function App() {
 
   const summary = useMemo(() => stats(history, day), [history])
   const banked = resultFor(history, day)
+  const card = banked === undefined ? null : shareText(banked, summary.currentStreak)
 
   // One sentence about why the factory is not working, derived from the same
   // snapshot the board is drawn from. `hidden` lets a player who finds it
@@ -474,17 +473,16 @@ export default function App() {
       {/* Offered whenever today is banked, not only in the moment of winning —
           people come back to share, and a button that vanished on reload would
           make the streak they are proud of unshareable. */}
-      {banked !== undefined ? (
+      {card !== null ? (
         <View style={styles.shareBox}>
-          <Text style={styles.shareCard} testID="share-card">{shareText(banked, summary.currentStreak)}</Text>
+          <Text style={styles.shareCard} testID="share-card" selectable>{card}</Text>
           <Button
-            label={copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Select and copy above' : 'Share'}
+            label={shareLabel(card, copied)}
             testID="btn-share"
             onPress={async () => {
-              const ok = await copyShare(shareText(banked, summary.currentStreak))
-              setCopied(ok ? 'ok' : 'failed')
+              setCopied({ text: card, ok: await copyShare(card) })
             }}
-            primary={copied !== 'ok'}
+            primary={shareLabel(card, copied) !== 'Copied'}
           />
         </View>
       ) : null}
@@ -612,7 +610,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
     // Shown as well as copied, so a refused clipboard still leaves something
-    // the player can select by hand.
+    // the player can select by hand. Native text needs `selectable` for that.
     fontVariant: ['tabular-nums'],
   },
   errorBox: { backgroundColor: colors.panel, borderRadius: 10, padding: 16, maxWidth: 460 },
