@@ -252,6 +252,12 @@ describe('after a run', () => {
     expect(ask(level, winning, { status: 'timeout' })?.id).toBe('timeout-none')
   })
 
+  it('explains a timeout by the missing machine when the target cannot be made', () => {
+    // Belts alone never make a widget, so "find where the line stops" would send
+    // the player hunting for a break in a line that has none.
+    expect(ask(makeLevel(), winning, { status: 'timeout' })?.id).toBe('needs-an-assembler')
+  })
+
   it('explains a jam by pointing at what cannot hand anything on', () => {
     // A belt running into empty space. It has to actually be *run* to jam —
     // asking about a tick-zero board would be asking about a factory in which
@@ -496,6 +502,22 @@ describe('a gap in the middle of the line', () => {
     expect(hint?.id).toMatch(/^dead-end-2-1|^orphan-2-1/)
     expect(hint?.at).toEqual([2, 1])
     expect(hint?.tone).toBe('problem')
+  })
+
+  const circles = makeLevel({ target: { type: 'circle', count: 5 }, recipes: {} })
+  const belt = (x: number, into: 'W' | 'SW' = 'W'): Placement => ({ type: 'conveyor', pos: [x, 3], in: into, out: 'E' })
+
+  it('points at the end the items reach, not the belt left waiting beyond the gap', () => {
+    // Both belts are at fault either side of a gap. Following the line forwards
+    // is how anyone debugs one, so the near side is the one to name.
+    expect(ask(circles, [belt(1), belt(2), belt(4), belt(5)])?.id).toBe('dead-end-2-3')
+  })
+
+  it('counts a neighbour that is not facing back as a gap', () => {
+    // Belt 2 runs straight at belt 3, which only takes items from its SW side.
+    const turned = [belt(1), belt(2), belt(3, 'SW'), belt(4), belt(5)]
+    expect(simulate(circles, { level_id: circles.id, placements: turned }).won).toBe(false)
+    expect(ask(circles, turned)?.id).toBe('dead-end-2-3')
   })
 })
 

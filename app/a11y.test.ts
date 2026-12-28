@@ -71,6 +71,15 @@ describe('every control a keyboard can reach', () => {
     expect(roleless, `${roleless.length} focusable elements with no role`).toEqual([])
   })
 
+  it('renders the run controls as buttons even while they are disabled', async () => {
+    // Nothing has been built on a first render, so all four are disabled and
+    // therefore not focusable, and the check above never sees them.
+    const html = await renderApp()
+    for (const id of ['btn-run', 'btn-step', 'btn-reset', 'btn-clear']) {
+      expect(withTestId(html, id), id).toMatch(/^<button /)
+    }
+  })
+
   it('gives the controls that are not a word of their own a label', async () => {
     // "✕", "Skip" and "How to play" are not self-describing read out of context.
     const html = await renderApp()

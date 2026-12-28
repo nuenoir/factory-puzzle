@@ -194,14 +194,8 @@ $mutations = @(
   },
   @{
     file = 'app/trace.ts'
-    from = 'const span = Math.max(1, totalTicks)'
-    to   = 'const span = totalTicks'
-    kills = 'guarding the trace against a zero-tick run'
-  },
-  @{
-    file = 'app/trace.ts'
-    from = 'Math.floor(((tick - 1) / span) * width)'
-    to   = 'Math.floor((tick / span) * width)'
+    from = 'Math.floor(((tick - 1) / totalTicks) * width)'
+    to   = 'Math.floor((tick / totalTicks) * width)'
     kills = 'placing 1-based ticks in the right segment'
   },
   @{
@@ -339,8 +333,87 @@ $mutations = @(
     from = "    done: ({ status }) => status === 'won',"
     to   = "    done: () => true,"
     kills = 'ending the tutorial on a win rather than on a full-looking board'
+  },
+  @{
+    file = 'app/motion.ts'
+    from = '      if (b.type === ''splitter'' || b.type === ''merger'') transfer(b, path, left)'
+    to   = ''
+    kills = 'following an item through a splitter on the tick it arrives'
+  },
+  @{
+    file = 'app/motion.ts'
+    from = '      if (settle(slot).left > phase) return false'
+    to   = ''
+    kills = 'keeping a jam still: a slot must really have emptied in time'
+  },
+  @{
+    file = 'app/motion.ts'
+    from = '    if (!after.has(entry)) return true'
+    to   = '    return true'
+    kills = 'following the merger input the engine actually took'
+  },
+  @{
+    file = 'app/motion.ts'
+    from = '    return !claimed.has(slot)'
+    to   = '    return true'
+    kills = 'letting only one of a merger''s two inputs through per tick'
+  },
+  @{
+    file = 'app/motion.ts'
+    from = 'return reach(path, left, true)'
+    to   = 'return reach(path, left, false)'
+    kills = 'showing a machine eat what it pulled on the same tick'
+  },
+  @{
+    file = 'app/history.ts'
+    from = 'existing.cost === result.cost && existing.ticks <= result.ticks'
+    to   = 'existing.cost === result.cost'
+    kills = 'breaking a tie on cost by ticks (§11)'
+  },
+  @{
+    file = 'app/history.ts'
+    from = 'existing !== undefined && existing.levelId === result.levelId'
+    to   = 'existing !== undefined'
+    kills = 'refusing to compare costs across two different levels'
+  },
+  @{
+    file = 'app/history.ts'
+    from = 'Object.values(loadHistory(store).results).reduce(record, history)'
+    to   = 'history'
+    kills = 'keeping a day banked by another tab'
+  },
+  @{
+    file = 'app/share.ts'
+    from = 'last === null || last.text !== card'
+    to   = 'last === null'
+    kills = 'offering Share again once the card has changed'
+  },
+  @{
+    file = 'app/trace.ts'
+    from = "      totalTicks < width`n"
+    to   = "      false`n"
+    kills = 'ending a short run on its winning delivery'
   }
 )
+
+# The suite has to pass before anything is broken on purpose. If it is already
+# red, every mutation reports itself as killed and the count means nothing: a
+# recorded 46/46 turned out to include at least a dozen that survive.
+$baseline = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', 'npx vitest run --reporter=dot' `
+  -WorkingDirectory $root -NoNewWindow -PassThru `
+  -RedirectStandardOutput (Join-Path $env:TEMP 'mutate-baseline.out') `
+  -RedirectStandardError  (Join-Path $env:TEMP 'mutate-baseline.err')
+# Reading the handle now is what keeps ExitCode available after the exit.
+$null = $baseline.Handle
+if (-not $baseline.WaitForExit($timeoutSeconds * 1000)) {
+  $baseline.Kill($true)
+  Write-Host 'The unmutated suite timed out, so no mutation result would mean anything.' -ForegroundColor Red
+  exit 1
+}
+if ($baseline.ExitCode -ne 0) {
+  Write-Host 'The unmutated suite is already failing. Fix that first.' -ForegroundColor Red
+  exit 1
+}
 
 $survivors = @()
 $index = 0
@@ -375,6 +448,8 @@ foreach ($m in $mutations) {
       -WorkingDirectory $root -NoNewWindow -PassThru `
       -RedirectStandardOutput (Join-Path $env:TEMP "mutate-$index.out") `
       -RedirectStandardError  (Join-Path $env:TEMP "mutate-$index.err")
+    # Without this, ExitCode can read as null, and null is not 0: a false kill.
+    $null = $proc.Handle
 
     if (-not $proc.WaitForExit($timeoutSeconds * 1000)) {
       $proc.Kill($true)
