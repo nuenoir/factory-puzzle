@@ -311,6 +311,53 @@ describe('§2 offering more than one route to the target', () => {
     expect(after.plans).toBeGreaterThan(before.plans)
   })
 
+  /**
+   * Each way of offering variety, looked for by its own shape. The totals above
+   * go up if any one of them works, so they stay green when another is lost.
+   */
+  describe('each kind of alternative', () => {
+    const levels = Array.from({ length: 200 }, (_, i) => generateLevel(i + 1))
+    const recipesOf = (level: Level) => ({
+      press: level.recipes.press ?? {},
+      assembler: level.recipes.assembler ?? [],
+    })
+    const isPair = (recipe: { in: readonly string[] }) => recipe.in[0] === recipe.in[1]
+
+    it('adds a same-type pair beside a two-arm recipe', () => {
+      const found = levels.filter((level) => {
+        const [first, second] = recipesOf(level).assembler
+        return second !== undefined && first.out === second.out && !isPair(first) && isPair(second)
+      })
+      expect(found.length).toBeGreaterThan(3)
+    })
+
+    it('adds a second way to make what the assembler consumes', () => {
+      const found = levels.filter((level) => {
+        const [first, second] = recipesOf(level).assembler
+        return second !== undefined && second.out !== level.target.type && first.in.includes(second.out)
+      })
+      expect(found.length).toBeGreaterThan(10)
+    })
+
+    it('converges two sources on the same item', () => {
+      const found = levels.filter((level) => {
+        const made = Object.values(recipesOf(level).press)
+        return level.sources.length === 2 && new Set(made).size < made.length
+      })
+      expect(found.length).toBeGreaterThan(10)
+    })
+
+    it('never lets a press make an assembled target', () => {
+      // The rejected design, stated as a rule. Counting infeasible levels, as
+      // the next test does, still passes with a handful left.
+      for (const level of levels) {
+        const { press, assembler } = recipesOf(level)
+        if (assembler.length === 0) continue
+        expect(Object.values(press), level.id).not.toContain(level.target.type)
+      }
+    })
+  })
+
   it('keeps the target behind a fan-out so the stage-B proof still applies', () => {
     // A press straight to the target was the first attempt and it read fine
     // until the log was checked: a fan-out-free route means `insufficient_fanout`

@@ -178,6 +178,10 @@ describe('retrying the wiring instead of the placement', () => {
     const outcome = solve(makeLevel(), 1, { ...patient, routeRetries: 0 })
     expect(outcome.attempts).toBeGreaterThan(0)
     expect(outcome.tally.routing + outcome.tally.won).toBeGreaterThan(0)
+    // A pass that never happens is reported as a routing failure, so the counts
+    // above cannot tell one pass from none. Finding what one pass finds can.
+    expect(outcome.tally.won).toBeGreaterThan(0)
+    expect(outcome).toEqual(solve(makeLevel(), 1, { ...patient, routeRetries: 1 }))
   })
 })
 

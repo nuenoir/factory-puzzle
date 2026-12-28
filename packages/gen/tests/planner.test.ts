@@ -11,7 +11,7 @@ import type { Level } from '@factory/sim'
 
 import { COST, ROTATIONS, portsFor, simulate, type Placement, type PosTuple } from '@factory/sim'
 
-import { canonicalPlan, enumeratePlans, machineCostOf, routeBelts, type Plan } from '../src/index'
+import { canonicalPlan, enumeratePlans, generateLevel, machineCostOf, routeBelts, type Plan } from '../src/index'
 
 function makeLevel(overrides: Partial<Level> = {}): Level {
   return {
@@ -114,6 +114,25 @@ describe('enumeratePlans', () => {
       recipes: { press: { circle: 'disc', disc: 'circle' } },
     })
     expect(enumeratePlans(cyclic)).toEqual([])
+  })
+
+  it('never asks a building for a port it does not have', () => {
+    // The solver has a `ports` failure for this and gives up on the placement
+    // when it sees one. It cannot happen while this holds, which is why no test
+    // or mutation covers that branch.
+    let checked = 0
+    for (let seed = 1; seed <= 200; seed += 1) {
+      for (const plan of enumeratePlans(generateLevel(seed))) {
+        for (const node of plan.nodes) {
+          const ports = portsFor(node.kind, 0)
+          const uses = plan.nodes.flatMap((n) => n.inputs).filter((id) => id === node.id).length
+          expect(node.inputs.length, `gen-${seed} ${node.kind}`).toBe(ports.in.length)
+          expect(uses, `gen-${seed} ${node.kind}`).toBeLessThanOrEqual(ports.out.length)
+          checked += 1
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(500)
   })
 
   it('respects the plan cap', () => {
@@ -256,6 +275,14 @@ describe('§5 canonical form', () => {
       })),
     }
     expect(canonicalPlan(renumbered)).toBe(canonicalPlan(plan))
+  })
+
+  it('ignores the order the nodes are listed in', () => {
+    // Renaming visits item types in the order they turn up, so any choice but
+    // the smallest form would depend on how the plan happened to be written.
+    for (const plan of enumeratePlans(level001)) {
+      expect(canonicalPlan({ ...plan, nodes: [...plan.nodes].reverse() })).toBe(canonicalPlan(plan))
+    }
   })
 
   it('separates plans that use the same machines but wire them differently', () => {

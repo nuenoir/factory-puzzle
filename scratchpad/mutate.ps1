@@ -114,12 +114,9 @@ $mutations = @(
     to   = 'const result = attempt(level, plan, random, 1, samples)'
     kills = 'honouring the configured retry count'
   },
-  @{
-    file = 'packages/gen/src/solver.ts'
-    from = "    if (wired.stage === 'ports') break"
-    to   = ''
-    kills = 'breaking early on a failure that cannot differ between passes'
-  },
+  # Not mutated: `if (wired.stage === 'ports') break`. The planner never asks for
+  # a port a building lacks (planner.test.ts holds it to that), so the branch
+  # never runs and removing it changes nothing any test could see.
   @{
     file = 'packages/gen/src/solver.ts'
     from = 'const samples = i % 2 === 0 ? 1 : limits.placementSamples'
