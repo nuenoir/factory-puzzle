@@ -162,8 +162,42 @@ export function deriveTransits(previous: Snapshot | null, current: Snapshot): Tr
       if (settling.has(slot)) return false
       if (settle(slot).left > phase) return false
     }
-    // Something ahead of this item came to rest here. Belts do not overtake.
+    // One item to a slot. Only a merger lets two compete for the same one.
     return !claimed.has(slot)
+  }
+
+  /**
+   * Whether the item in this merger input could be the one that went through.
+   *
+   * §9 takes from the input `next` points at if that one holds anything, and
+   * only otherwise from the other. The flag moves in phase 6 alone, so the
+   * previous snapshot still shows the value that decided it.
+   */
+  const mergerTook = (b: BuildingSnapshot, entry: string): boolean => {
+    const favoured = b.inPorts[b.next]
+    const slot = slotKey({ x: b.x, y: b.y, dir: favoured })
+    if (entry === slot) return true
+    // The other input went through only if its buffer is now empty...
+    if (!after.has(entry)) return true
+    // ...or if a source touching it filled it again at the end of the tick. Then
+    // the favoured input has to be settled first, to see whether it had anything.
+    const feeder = (dir: Direction): BuildingSnapshot | undefined => {
+      const n = neighbourOf(b.x, b.y, dir)
+      const from = cells.get(`${n.x},${n.y}`)
+      return from?.outPorts.includes(opposite(dir)) ? from : undefined
+    }
+    if (feeder(parseSlot(entry).dir as Direction)?.type !== 'source') return false
+    if (before.has(slot)) return false
+    let from = feeder(favoured)
+    for (let hop = 0; hop < 3 && from !== undefined; hop += 1) {
+      const held = from.type === 'conveyor' ? slotKey({ x: from.x, y: from.y }) : from.type === 'source' ? '' : outputSlot(from)
+      if (before.has(held) && !settling.has(held)) settle(held)
+      if (from.type !== 'conveyor') break
+      const n = neighbourOf(from.x, from.y, from.inPorts[0])
+      const behind = cells.get(`${n.x},${n.y}`)
+      from = behind?.outPorts.includes(opposite(from.inPorts[0])) ? behind : undefined
+    }
+    return true
   }
 
   const settle = (origin: string): Fate => {
@@ -190,6 +224,7 @@ export function deriveTransits(previous: Snapshot | null, current: Snapshot): Tr
     }
 
     const transfer = (b: BuildingSnapshot, path: readonly string[], left: number): void => {
+      if (b.type === 'merger' && !mergerTook(b, path[path.length - 1] ?? origin)) return
       const slot = outputSlot(b)
       if (open(slot, TRANSFER)) reach([...path, slot], Math.min(left, TRANSFER), false)
     }

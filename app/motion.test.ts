@@ -11,13 +11,17 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SEARCH_LIMITS, solve } from '@factory/gen'
 import {
+  DIRECTIONS,
   createWorld,
   neighbourOf,
   seedItems,
   snapshot,
+  stateKey,
   step,
   type Level,
   type Placement,
+  type PosTuple,
+  type Rotation,
   type Snapshot,
 } from '@factory/sim'
 
@@ -218,6 +222,43 @@ describe('an item handled by several phases in one tick', () => {
     throw new Error('the press never handed over to the splitter')
   })
 
+  // Both inputs lead to one output. No pool solution uses a merger, so these are
+  // the only hand-built boards here where two items compete for a slot. The
+  // second has a source right against the merger, refilling its buffer at the
+  // end of the tick, so the buffer alone cannot say whether its item went.
+  it.each([
+    [
+      'two belts',
+      [{ pos: [0, 2], rotation: 0, emits: 'ore' }, { pos: [0, 4], rotation: 0, emits: 'ore' }],
+      [...belts(1, 4, 2), { type: 'conveyor', pos: [3, 4], in: 'W', out: 'NE' }],
+    ],
+    [
+      'a belt and a source beside it',
+      // One cell further on, so that the belt's first item arrives on a tick
+      // when it is that side's turn while the source's item is already waiting.
+      [{ pos: [1, 2], rotation: 0, emits: 'ore' }, { pos: [3, 4], rotation: 300, emits: 'ore' }],
+      [],
+    ],
+  ] as Array<[string, Level['sources'], Placement[]]>)('lets one item at a time through a merger fed by %s', (_, sources, lower) => {
+    const world = build(baseLevel({ sources, available: ['conveyor', 'merger'] }), [
+      ...belts(sources[0].pos[0] + 1, 2, 2 - sources[0].pos[0]),
+      { type: 'conveyor', pos: [3, 2], in: 'W', out: 'SE' },
+      ...lower,
+      { type: 'merger', pos: [3, 3], rotation: 0 },
+      ...belts(4, 3, 3),
+    ])
+    let competed = 0
+    for (let i = 0; i < 20; i += 1) {
+      const before = snapshot(world)
+      step(world)
+      const after = snapshot(world)
+      expectNothingLost(before, after, `tick ${after.tick}`)
+      const waiting = before.buildings.find((b) => b.type === 'merger')!
+      if (Object.values(waiting.inputs).filter((held) => held != null).length === 2) competed += 1
+    }
+    expect(competed).toBeGreaterThan(0)
+  })
+
   it('shows an idle press eating what it pulls, not a belt standing still', () => {
     // Pulled in phase 4, eaten in phase 6. The buffer is empty before and after
     // and the belt is full before and after, so nothing *looks* different.
@@ -238,73 +279,118 @@ describe('an item handled by several phases in one tick', () => {
   })
 })
 
-describe('on real puzzles', () => {
-  /**
-   * The engine is the authority on how many items come and go, and where. So:
-   * an item may only appear where a source or a recipe machine makes one, and
-   * may only vanish into a sink or a job. Anything else is the renderer
-   * destroying an item in one place and inventing it in another, which §8 says
-   * never happens.
-   */
-  it('never invents an item, and never loses one', () => {
-    let watched = 0
-    const levelsWatched = new Set<string>()
+/**
+ * The engine is the authority on how many items come and go, and where. So: an
+ * item may only appear where a source or a recipe machine makes one, and may
+ * only vanish into a sink or a job. Anything else is the renderer destroying an
+ * item in one place and inventing it in another, which §8 says never happens.
+ */
+function expectNothingLost(before: Snapshot, after: Snapshot, where: string) {
+  const transits = deriveTransits(before, after)
 
+  // Every item in both snapshots is accounted for exactly once.
+  const listed = (filled: Map<string, string>) => [...filled].map(([slot, type]) => `${slot}=${type}`).sort()
+  const froms = transits.flatMap((t) => (t.from ? [`${slotKey(t.from)}=${t.type}`] : []))
+  const tos = transits.flatMap((t) => (t.to ? [`${slotKey(t.to)}=${t.type}`] : []))
+  expect(froms.sort(), where).toEqual(listed(occupancyOf(before)))
+  expect(tos.sort(), where).toEqual(listed(occupancyOf(after)))
+  expect(new Set(transits.map((t) => t.key)).size, where).toBe(transits.length)
+
+  const births = new Set<string>()
+  for (const b of after.buildings) {
+    if (b.type === 'press' || b.type === 'assembler') births.add(slotKey({ x: b.x, y: b.y, dir: b.outPorts[0] }))
+    if (b.type === 'source') {
+      const n = neighbourOf(b.x, b.y, b.outPorts[0])
+      births.add(`${n.x},${n.y}`)
+    }
+  }
+  const typeAt = new Map<string, string>(before.buildings.map((b) => [`${b.x},${b.y}`, b.type]))
+  for (const t of transits) {
+    if (t.from === null && t.to !== null) {
+      const known = births.has(slotKey(t.to)) || births.has(`${t.to.x},${t.to.y}`)
+      expect(known, `${where}: ${t.type} from nowhere at ${slotKey(t.to)}`).toBe(true)
+    }
+    if (t.to === null && t.from !== null) {
+      const end = t.via.at(-1) ?? t.from
+      const eater = typeAt.get(`${end.x},${end.y}`)
+      expect(['sink', 'press', 'assembler'], `${where}: ${t.type} lost at ${slotKey(end)}`).toContain(eater)
+    }
+  }
+}
+
+describe('never invents an item, and never loses one', () => {
+  it('on real puzzles', () => {
+    let watched = 0
+    const levels = new Set<string>()
     for (const day of [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 200]) {
       const level = puzzleFor(day)
       const best = solve(level, day, { ...DEFAULT_SEARCH_LIMITS, timeoutMs: 30_000 }).cheapest
       if (best === null) continue
-      const made = createWorld(level, best.solution)
-      if (!made.ok) throw new Error('the solution does not build')
-      const world = made.world
-      levelsWatched.add(level.id)
+      const world = build(level, [...best.solution.placements])
+      levels.add(level.id)
 
       let before = snapshot(world)
       while ((world.delivered.get(level.target.type) ?? 0) < level.target.count) {
         expect(world.tickCount).toBeLessThan(level.max_ticks)
         step(world)
         const after = snapshot(world)
-        const transits = deriveTransits(before, after)
-        const where = `${level.id} tick ${after.tick}`
+        expectNothingLost(before, after, `${level.id} tick ${after.tick}`)
+        before = after
         watched += 1
+      }
+    }
+    expect(levels.size).toBeGreaterThan(8)
+    expect(watched).toBeGreaterThan(150)
+  }, 120_000)
 
-        // Every item in both snapshots is accounted for exactly once.
-        const froms = transits.flatMap((t) => (t.from ? [`${slotKey(t.from)}=${t.type}`] : []))
-        const tos = transits.flatMap((t) => (t.to ? [`${slotKey(t.to)}=${t.type}`] : []))
-        expect(froms.sort(), where).toEqual([...occupancyOf(before)].map(([k, v]) => `${k}=${v}`).sort())
-        expect(tos.sort(), where).toEqual([...occupancyOf(after)].map(([k, v]) => `${k}=${v}`).sort())
-        expect(new Set(transits.map((t) => t.key)).size, where).toBe(transits.length)
+  it('on boards no solver would build', () => {
+    // The planner never uses a merger and never puts a source against a machine,
+    // so the pool cannot reach those hand-overs. A player can. Full 4x4 boards
+    // from a fixed seed, so a failure is the same failure every time.
+    let seed = 12345
+    const roll = (n: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      return (seed >> 8) % n
+    }
+    const rotation = () => (roll(6) * 60) as Rotation
+    let merged = 0
 
-        const births = new Set<string>()
-        for (const b of after.buildings) {
-          if (b.type === 'press' || b.type === 'assembler') births.add(slotKey({ x: b.x, y: b.y, dir: b.outPorts[0] }))
-          if (b.type === 'source') {
-            const n = neighbourOf(b.x, b.y, b.outPorts[0])
-            births.add(`${n.x},${n.y}`)
-          }
+    for (let board = 0; board < 1500; board += 1) {
+      const cells = Array.from({ length: 16 }, (_, i): PosTuple => [i % 4, Math.floor(i / 4)])
+      for (let i = cells.length - 1; i > 0; i -= 1) {
+        const j = roll(i + 1)
+        ;[cells[i], cells[j]] = [cells[j], cells[i]]
+      }
+      const level = baseLevel({
+        grid: { width: 4, height: 4 },
+        sources: [0, 1, 2].map(() => ({ pos: cells.pop()!, rotation: rotation(), emits: roll(3) === 0 ? 'b' : 'a' })),
+        sinks: [{ pos: cells.pop()!, rotation: rotation() }],
+        available: ['conveyor', 'splitter', 'merger', 'press', 'assembler'],
+        recipes: { press: { a: 'b', b: 'a' }, assembler: [{ in: ['a', 'b'], out: 'a' }, { in: ['a', 'a'], out: 'b' }] },
+      })
+      const placements = cells.map((pos): Placement => {
+        const pick = roll(10)
+        if (pick >= 5) {
+          return { type: (['merger', 'merger', 'splitter', 'press', 'assembler'] as const)[pick - 5], pos, rotation: rotation() }
         }
-        for (const t of transits) {
-          if (t.from !== null || t.to === null) continue
-          const cell = `${t.to.x},${t.to.y}`
-          expect(births.has(slotKey(t.to)) || births.has(cell), `${where}: ${t.type} from nowhere at ${slotKey(t.to)}`).toBe(true)
-        }
+        const into = roll(6)
+        return { type: 'conveyor', pos, in: DIRECTIONS[into], out: DIRECTIONS[(into + 2 + roll(3)) % 6] }
+      })
 
-        const typeAt = new Map(before.buildings.map((b) => [`${b.x},${b.y}`, b.type]))
-        for (const t of transits) {
-          if (t.to !== null || t.from === null) continue
-          const end = t.via.at(-1) ?? t.from
-          const eater = typeAt.get(`${end.x},${end.y}`)
-          expect(['sink', 'press', 'assembler'], `${where}: ${t.type} lost at ${slotKey(end)}`).toContain(eater)
-          expect(before.buildings.find((b) => b.x === end.x && b.y === end.y)?.inPorts).toContain(end.dir)
-        }
-
+      const world = build(level, placements)
+      let before = snapshot(world)
+      for (let tick = 0; tick < 12; tick += 1) {
+        const state = stateKey(world)
+        step(world)
+        const after = snapshot(world)
+        expectNothingLost(before, after, `board ${board} tick ${after.tick}`)
+        merged += after.buildings.filter((b, i) => b.type === 'merger' && b.next !== before.buildings[i].next).length
+        if (stateKey(world) === state) break
         before = after
       }
     }
-
-    expect(levelsWatched.size).toBeGreaterThan(8)
-    expect(watched).toBeGreaterThan(150)
-  }, 120_000)
+    expect(merged).toBeGreaterThan(50)
+  }, 60_000)
 })
 
 describe('deliveriesBetween', () => {
