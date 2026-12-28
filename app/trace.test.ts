@@ -29,6 +29,17 @@ describe('deliveryTrace', () => {
     expect(trace.endsWith('█')).toBe(true)
   })
 
+  it('ends on the winning delivery even when the run is shorter than the bar', () => {
+    // A win is always a delivery. One pool level in ten can be won in under
+    // twenty ticks, and those used to trail an idle segment after it.
+    for (let ticks = 1; ticks <= 60; ticks += 1) {
+      expect(deliveryTrace([ticks], ticks).endsWith('█'), `${ticks} ticks`).toBe(true)
+    }
+    // And no two ticks share a segment while there is room for each.
+    const every = Array.from({ length: 17 }, (_, i) => i + 1)
+    expect([...deliveryTrace(every, 17)].filter((c) => c === '█')).toHaveLength(17)
+  })
+
   it('shows the run-up before the first delivery', () => {
     // The shape worth sharing: a factory fills, then starts producing. Level
     // 001 delivers at 12, 16, 20, 24, 28 across a 28-tick run.

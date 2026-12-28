@@ -37,15 +37,19 @@ export function deliveryTrace(
 ): string {
   if (width <= 0) return ''
   const segments = new Array<boolean>(width).fill(false)
-  // A run of zero ticks cannot have delivered anything, and dividing by it
-  // would put every mark in the same place.
-  const span = Math.max(1, totalTicks)
 
   for (const tick of deliveredAt) {
     if (!Number.isFinite(tick) || tick < 1) continue
     // Ticks are 1-based (§6), so tick 1 belongs in the first segment and the
     // final tick in the last one rather than one past the end.
-    const index = Math.min(width - 1, Math.floor(((tick - 1) / span) * width))
+    //
+    // A run shorter than the bar has segments to spare, and rounding down leaves
+    // the spare one at the end: an idle tail after the delivery that won it. So
+    // each tick is marked at the end of its stretch instead.
+    const index =
+      totalTicks < width
+        ? Math.min(width - 1, Math.ceil((tick / totalTicks) * width) - 1)
+        : Math.min(width - 1, Math.floor(((tick - 1) / totalTicks) * width))
     segments[index] = true
   }
 
