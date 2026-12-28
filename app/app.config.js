@@ -47,6 +47,10 @@ module.exports = {
        * that over-declares. See docs/release-checklist.md.
        */
       permissions: [],
+      // Android otherwise copies app data to the player's Google account, and
+      // the privacy policy says there is no copy of the history anywhere else.
+      // The price is that a streak does not follow someone to a new phone.
+      allowBackup: false,
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
         // Android masks the foreground to roughly the central 66%, so the mark

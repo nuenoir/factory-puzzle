@@ -105,13 +105,14 @@ nothing here can build or run an Android app.
       rather than merely accurate. It is deliberately *not* set yet: an untested
       config that breaks the runtime is worse than one that over-declares. Add it,
       build, and confirm the app still starts and plays offline.
-- [ ] **Storage on Android — known broken, needs a decision before the build.**
-      This app is not a WebView, and neither React Native nor Expo provides a
-      `localStorage`; searching both installed packages finds none. So on a phone
-      the history never saves: every streak is lost on closing the app, and the
-      tutorial opens every time. Fixing it needs a storage dependency, such as
-      `expo-sqlite`'s `localStorage` or AsyncStorage, which has to be agreed first.
-      Afterwards: solve a puzzle, force-quit, reopen.
+- [ ] **Storage on Android.** React Native has no `localStorage`, so the app
+      installs the one from `expo-sqlite` (`app/index.ts`). Its code was run
+      against a real SQLite file and a streak survived a restart, and the Android
+      bundle contains it; it has never run on a phone. Solve a puzzle, force-quit,
+      reopen: the streak should be there and the tutorial should not come back.
+- [ ] **No cloud backup.** `allowBackup: false` keeps the privacy policy's "no copy
+      anywhere else" true. The cost is that a streak does not move to a new phone.
+      Turning it on later means changing the policy first.
 - [ ] **Portrait lock and safe areas** on a real phone. The board sizes itself
       from the viewport (`cellSizeFor`), which was checked down to 280px wide, but
       a notch is not a narrow viewport.
