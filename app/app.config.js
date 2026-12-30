@@ -47,6 +47,14 @@ module.exports = {
        * that over-declares. See docs/release-checklist.md.
        */
       permissions: [],
+      // An empty list does not remove what the template adds. These four are
+      // unused, and the privacy policy says the app requests no permissions.
+      blockedPermissions: [
+        'android.permission.READ_EXTERNAL_STORAGE',
+        'android.permission.WRITE_EXTERNAL_STORAGE',
+        'android.permission.SYSTEM_ALERT_WINDOW',
+        'android.permission.VIBRATE',
+      ],
       // Android otherwise copies app data to the player's Google account, and
       // the privacy policy says there is no copy of the history anywhere else.
       // The price is that a streak does not follow someone to a new phone.

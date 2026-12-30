@@ -42,7 +42,9 @@ been shipping happily through a green suite.
 - [x] **`versionCode`** added to the Android config. Play orders releases by this
       integer; it must rise on every upload and can never be reused, including
       after a rejected build.
-- [x] **`permissions: []`** declared explicitly rather than left to inference.
+- [x] **Permissions.** `permissions: []` alone did not remove what the template
+      adds, so the four unused ones are blocked by name. A generated manifest now
+      asks for INTERNET only, which is a separate item below.
 - [x] **`version` set to `1.0.0`.** It was `0.0.0`, which is only a label but
       reads as abandoned on a store page. `versionCode` is the number Play
       actually orders by.
@@ -50,7 +52,8 @@ been shipping happily through a green suite.
       pinned and reproducible rather than whatever happens to be on the machine —
       EAS builds are sensitive to it. It costs about 190 extra packages in
       `node_modules`, and CI installs them without using them.
-- [x] **`eas.json`** with two profiles: `preview` builds an **APK** for
+- [x] **`app/eas.json`** (it must sit beside the app config, so run `eas` from
+      `app/`). Node is pinned to 24 because npm 10 rejects the lockfile. Two profiles: `preview` builds an **APK** for
       sideloading to yourself or a tester directly, `production` builds an **AAB**,
       which is what Play requires. `appVersionSource: "local"` keeps `versionCode`
       in `app.config.js` rather than letting EAS increment it remotely — one place
@@ -76,6 +79,9 @@ scripted from here.
 
 - [ ] **Play Console developer account** — one-off fee, identity verification.
       Verification has taken people days; start it before you need it.
+- [ ] **First test build.** From `app/`: `npx eas login`, then `npx eas init`, which
+      prints a project ID to add to `app.config.js`, then
+      `npx eas build --platform android --profile preview` for an APK to install.
 - [ ] **`eas login`.** The CLI is installed and configured, but every command
       that touches a build needs an Expo account. `eas config` was run here to
       validate the setup and stopped exactly there, so the config is unverified
