@@ -74,6 +74,33 @@ export async function copyShare(text: string, clipboard: Clipboard | null = defa
   }
 }
 
+/** The phone's own share menu. React Native's `Share` fits this as it is. */
+export interface ShareSheet {
+  share(content: { message: string }): Promise<unknown>
+}
+
+/**
+ * Send the card on its way: through the share menu where there is one, and to
+ * the clipboard otherwise. React Native has no `navigator.clipboard`, so on a
+ * phone the menu is the only route.
+ *
+ * Returns null once the menu has opened. Android does not say whether anything
+ * was sent, so there is nothing true to put on the button and it stays "Share".
+ */
+export async function sendShare(
+  text: string,
+  sheet: ShareSheet | null,
+  clipboard: Clipboard | null = defaultClipboard(),
+): Promise<CopyAttempt | null> {
+  if (sheet === null) return { text, ok: await copyShare(text, clipboard) }
+  try {
+    await sheet.share({ message: text })
+    return null
+  } catch {
+    return { text, ok: false }
+  }
+}
+
 /** The last attempt to copy, and the card it was an attempt to copy. */
 export interface CopyAttempt {
   readonly text: string

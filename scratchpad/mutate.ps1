@@ -381,6 +381,12 @@ $mutations = @(
   },
   @{
     file = 'app/share.ts'
+    from = '  if (sheet === null) return {'
+    to   = '  if (true) return {'
+    kills = 'opening the share menu on a phone, which has no clipboard to copy to'
+  },
+  @{
+    file = 'app/share.ts'
     from = 'last === null || last.text !== card'
     to   = 'last === null'
     kills = 'offering Share again once the card has changed'

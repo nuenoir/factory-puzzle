@@ -116,13 +116,11 @@ nothing here can build or run an Android app.
 - [ ] **Portrait lock and safe areas** on a real phone. The board sizes itself
       from the viewport (`cellSizeFor`), which was checked down to 280px wide, but
       a notch is not a narrow viewport.
-- [ ] **The share card on Android.** There is no `navigator.clipboard` in React
-      Native, so Share always falls back to the card's own text, which is now
-      selectable by hand. React Native's built-in `Share` would open the real share
-      sheet without a dependency, and is worth adding once a device can check it.
-      On the web, `navigator.clipboard` needs a secure context and a user gesture; the failure path shows the text for
-      manual copying and is verified, the success path has only been verified with
-      the write stubbed, because a synthetic click cannot grant the permission.
+- [ ] **Sharing on Android.** The Share button opens the phone's own share menu
+      through React Native's `Share`. The choice between menu and clipboard is
+      tested; the menu itself has never been opened, because nothing here runs
+      Android. Share a solved day to a chat: every line should arrive, with the
+      bar on one line, and the button should still say Share afterwards.
 - [ ] **`userInterfaceStyle: 'dark'`** — now set, since the board has one fixed
       palette and never reads the system scheme, so the old `'light'` described an
       appearance the app never has. Web output is unchanged (it is an Android

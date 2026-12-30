@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { PLAY_URL, copyShare, scoreLine, shareLabel, shareText, type Clipboard } from './share'
+import { PLAY_URL, copyShare, scoreLine, sendShare, shareLabel, shareText, type Clipboard } from './share'
 import type { Result } from './history'
 
 const result = (over: number, ticks = 29): Result => ({
@@ -77,6 +77,33 @@ describe('shareLabel', () => {
 
   it('offers to share again once the card has changed', () => {
     expect(shareLabel('better card', { text: 'card', ok: true })).toBe('Share')
+  })
+})
+
+describe('sendShare', () => {
+  const clipboardInto = (written: string[]): Clipboard => ({ write: async (t) => { written.push(t) } })
+
+  it('opens the share menu with the whole card, and leaves the clipboard alone', async () => {
+    const shared: string[] = []
+    const written: string[] = []
+    const sheet = { share: async ({ message }: { message: string }) => { shared.push(message) } }
+    const attempt = await sendShare('card', sheet, clipboardInto(written))
+    expect(shared).toEqual(['card'])
+    expect(written).toEqual([])
+    // Nobody knows whether it was sent, so the button must not claim it was.
+    expect(shareLabel('card', attempt)).toBe('Share')
+  })
+
+  it('falls back to copying by hand when the menu will not open', async () => {
+    const broken = { share: async () => { throw new Error('no activity') } }
+    expect(shareLabel('card', await sendShare('card', broken, null))).toBe('Select and copy above')
+  })
+
+  it('copies where there is no share menu, as the web does', async () => {
+    const written: string[] = []
+    expect(shareLabel('card', await sendShare('card', null, clipboardInto(written)))).toBe('Copied')
+    expect(written).toEqual(['card'])
+    expect(shareLabel('card', await sendShare('card', null, null))).toBe('Select and copy above')
   })
 })
 

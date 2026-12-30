@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 import {
   costOf,
   createWorld,
@@ -34,7 +34,7 @@ import { Palette, type Tool } from './components/Palette'
 import { editReducer, toolFor } from './editor'
 import { today } from './daily'
 import { bank as bankResult, loadHistory, resultFor, stats } from './history'
-import { copyShare, shareLabel, shareText, type CopyAttempt } from './share'
+import { sendShare, shareLabel, shareText, type CopyAttempt } from './share'
 import { statusAfterStep, type StepOutcome } from './run'
 import { nextHint } from './coach'
 import { onCell, type Drag } from './gesture'
@@ -480,7 +480,7 @@ export default function App() {
             label={shareLabel(card, copied)}
             testID="btn-share"
             onPress={async () => {
-              setCopied({ text: card, ok: await copyShare(card) })
+              setCopied(await sendShare(card, Platform.OS === 'web' ? null : Share))
             }}
             primary={shareLabel(card, copied) !== 'Copied'}
           />
