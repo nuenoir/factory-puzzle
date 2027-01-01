@@ -10,6 +10,9 @@ module.exports = {
   expo: {
     name: 'Factory Puzzle',
     slug: 'factory-puzzle',
+    // Which Expo project builds belong to. An identifier, not a secret.
+    owner: 'nuenoir',
+    extra: { eas: { projectId: '67d6f3c2-109a-403d-ae89-b909f0cde3ea' } },
     // The version a player sees in the listing. `versionCode` below is the one
     // Play actually orders releases by; this is only a label, and 0.0.0 on a
     // store page reads as abandoned.

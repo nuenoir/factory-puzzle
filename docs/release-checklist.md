@@ -79,13 +79,10 @@ scripted from here.
 
 - [ ] **Play Console developer account** — one-off fee, identity verification.
       Verification has taken people days; start it before you need it.
-- [ ] **First test build.** From `app/`: `npx eas login`, then `npx eas init`, which
-      prints a project ID to add to `app.config.js`, then
-      `npx eas build --platform android --profile preview` for an APK to install.
-- [ ] **`eas login`.** The CLI is installed and configured, but every command
-      that touches a build needs an Expo account. `eas config` was run here to
-      validate the setup and stopped exactly there, so the config is unverified
-      past the point where a login is required.
+- [x] **Expo account and project.** Logged in, and `@nuenoir/factory-puzzle` is
+      linked by the project ID in `app.config.js`.
+- [ ] **First test build.** From `app/`: `npx eas build --platform android
+      --profile preview`, for an APK to install on a phone.
 - [ ] **`eas build --platform android --profile production`.** Nothing in this
       environment can build or run an Android app, so this has never executed.
       Expect the first run to ask about signing.
